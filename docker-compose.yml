@@ -1,0 +1,14 @@
+services:
+  oauth-sniper:
+    build: .
+    image: oauth-sniper:latest
+    container_name: oauth-sniper
+    environment:
+      - HACKERONE_API_KEY=${HACKERONE_API_KEY}
+      - HACKERONE_USERNAME=${HACKERONE_USERNAME}
+    volumes:
+      - ./urls.txt:/root/urls.txt:ro
+    stdin_open: true
+    tty: true
+    restart: "no"
+

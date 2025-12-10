@@ -1,0 +1,7 @@
+oauth-sniper
+oauth-sniper.exe
+results/
+*.log
+.env
+.DS_Store
+

@@ -1,0 +1,15 @@
+oauth-sniper
+oauth-sniper.exe
+*.log
+.env
+.DS_Store
+.git
+.gitignore
+README.md
+*.md
+!charter.md
+.vscode
+.idea
+results/
+logs.txt
+urls.txt
