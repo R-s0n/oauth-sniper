@@ -301,16 +301,15 @@ func min(a, b int) int {
 	return b
 }
 
-func (c *Client) GetAllScopeTargets(debug bool) ([]string, error) {
+func (c *Client) GetAllScopeTargets(maxPrograms int) ([]string, error) {
 	programs, err := c.GetPublicPrograms()
 	if err != nil {
 		return nil, err
 	}
 
-	maxPrograms := 10
-	if debug && len(programs) > maxPrograms {
+	if maxPrograms > 0 && len(programs) > maxPrograms {
 		if c.verbose {
-			fmt.Printf("[HackerOne] Debug mode: Limiting to first %d programs (total: %d)\n", maxPrograms, len(programs))
+			fmt.Printf("[HackerOne] Limiting to first %d programs (total: %d)\n", maxPrograms, len(programs))
 		}
 		programs = programs[:maxPrograms]
 	}

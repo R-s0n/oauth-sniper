@@ -17,14 +17,16 @@ import (
 
 func main() {
 	var (
-		urlFile       = flag.String("file", "", "Path to file containing URLs to scan (one per line)")
-		singleURL     = flag.String("url", "", "Single URL to scan (for testing)")
-		webhookURL    = flag.String("webhook", "", "Webhook URL to notify when OAuth provider is detected")
-		verbose       = flag.Bool("v", false, "Enable verbose output")
-		stopOnFinding = flag.Bool("stop-on-finding", false, "Stop scanning when an OAuth provider is detected")
-		debug         = flag.Bool("debug", false, "Enable debug mode (limits to 10 programs for testing)")
-		useBrowser    = flag.Bool("use-browser", false, "Use headless browser for SPA detection (slower but more thorough)")
-		browserTimeout = flag.Int("browser-timeout", 15, "Browser timeout in seconds (default: 15)")
+		urlFile          = flag.String("file", "", "Path to file containing URLs to scan (one per line)")
+		singleURL        = flag.String("url", "", "Single URL to scan (for testing)")
+		webhookURL       = flag.String("webhook", "", "Webhook URL to notify when OAuth provider is detected")
+		verbose          = flag.Bool("v", false, "Enable verbose output")
+		stopOnFinding    = flag.Bool("stop-on-finding", false, "Stop scanning when an OAuth provider is detected")
+		stopOnConfidence = flag.String("stop-on-confidence", "medium", "Minimum confidence level to stop on (low, medium, high). Default: medium")
+		debug            = flag.Bool("debug", false, "Enable debug mode (limits to 10 programs for testing)")
+		maxPrograms      = flag.Int("max-programs", 0, "Maximum number of programs to process from HackerOne (0 = all). Default: 0")
+		useBrowser       = flag.Bool("use-browser", false, "Use headless browser for SPA detection (slower but more thorough)")
+		browserTimeout   = flag.Int("browser-timeout", 15, "Browser timeout in seconds (default: 15)")
 	)
 	flag.Parse()
 
@@ -60,7 +62,11 @@ func main() {
 				fmt.Println("Using HackerOne API source")
 			}
 
-			urlSource = source.NewHackerOneSource(apiKey, username, *verbose, *debug)
+			maxProgs := *maxPrograms
+			if *debug && maxProgs == 0 {
+				maxProgs = 10
+			}
+			urlSource = source.NewHackerOneSource(apiKey, username, *verbose, maxProgs)
 		}
 
 		if *verbose {
@@ -115,8 +121,14 @@ func main() {
 		close(resultChan)
 	}()
 
+	confidenceLevel := strings.ToLower(*stopOnConfidence)
+	if confidenceLevel != "low" && confidenceLevel != "medium" && confidenceLevel != "high" {
+		fmt.Fprintf(os.Stderr, "Error: --stop-on-confidence must be 'low', 'medium', or 'high'. Got: %s\n", *stopOnConfidence)
+		os.Exit(1)
+	}
+
 	for result := range resultChan {
-		output.WriteResultToStdout(result, *verbose)
+		output.WriteResultToStdout(result, *stopOnFinding)
 
 		if webhookNotifier != nil && len(result.Detections) > 0 {
 			if err := webhookNotifier.Notify(result); err != nil {
@@ -125,11 +137,37 @@ func main() {
 		}
 
 		if *stopOnFinding && len(result.Detections) > 0 {
-			fmt.Printf("\n*** STOPPING: OAuth provider detected (--stop-on-finding flag set) ***\n")
-			break
+			shouldStop := false
+			for _, detection := range result.Detections {
+				if meetsConfidenceThreshold(detection.Confidence, confidenceLevel) {
+					shouldStop = true
+					break
+				}
+			}
+			if shouldStop {
+				fmt.Printf("\n*** STOPPING: OAuth provider detected with confidence '%s' or higher (--stop-on-finding flag set) ***\n", confidenceLevel)
+				break
+			}
 		}
 	}
 
 	fmt.Printf("\nScan complete.\n")
+}
+
+func meetsConfidenceThreshold(confidence, threshold string) bool {
+	confidenceLower := strings.ToLower(confidence)
+	thresholdLower := strings.ToLower(threshold)
+
+	confidenceLevels := map[string]int{
+		"none":   0,
+		"low":    1,
+		"medium": 2,
+		"high":   3,
+	}
+
+	confLevel := confidenceLevels[confidenceLower]
+	thresholdLevel := confidenceLevels[thresholdLower]
+
+	return confLevel >= thresholdLevel
 }
 

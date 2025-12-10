@@ -184,7 +184,6 @@ func (d *B2CDetector) Detect(client *http.Client, targetURL string, verbose bool
 						result.DebugInfo.CrawledEndpoints = append(result.DebugInfo.CrawledEndpoints, absoluteURL.String())
 						jsEvidence := d.scanJavaScriptFile(client, absoluteURL.String(), verbose)
 						if len(jsEvidence) > 0 {
-							result.Detected = true
 							result.Evidence = append(result.Evidence, jsEvidence...)
 						}
 					}
@@ -192,7 +191,6 @@ func (d *B2CDetector) Detect(client *http.Client, targetURL string, verbose bool
 			} else {
 				jsEvidence := d.scanJavaScriptContent(script, targetURL)
 				if len(jsEvidence) > 0 {
-					result.Detected = true
 					result.Evidence = append(result.Evidence, jsEvidence...)
 				}
 			}
@@ -201,10 +199,7 @@ func (d *B2CDetector) Detect(client *http.Client, targetURL string, verbose bool
 
 	evidence := d.scanContent(htmlContent, targetURL)
 	if len(evidence) > 0 {
-		result.Detected = true
 		result.Evidence = append(result.Evidence, evidence...)
-		result.Confidence = d.calculateConfidence(result.Evidence)
-		return result, nil
 	}
 
 	loginLinks, err := d.findLoginLinks(htmlContent, targetURL)
@@ -213,16 +208,19 @@ func (d *B2CDetector) Detect(client *http.Client, targetURL string, verbose bool
 			result.DebugInfo.CrawledEndpoints = append(result.DebugInfo.CrawledEndpoints, loginLink)
 			redirectEvidence := d.checkRedirect(client, loginLink, verbose)
 			if len(redirectEvidence) > 0 {
-				result.Detected = true
 				result.Evidence = append(result.Evidence, redirectEvidence...)
-				result.Confidence = d.calculateConfidence(result.Evidence)
-				return result, nil
 			}
 		}
 	}
 
+	// Calculate confidence and only set Detected if we have sufficient evidence
 	if len(result.Evidence) > 0 {
 		result.Confidence = d.calculateConfidence(result.Evidence)
+		// Only mark as detected if confidence is not "none"
+		// This requires multiple objective indicators
+		if result.Confidence != "none" {
+			result.Detected = true
+		}
 		return result, nil
 	}
 
@@ -236,11 +234,18 @@ func (d *B2CDetector) Detect(client *http.Client, targetURL string, verbose bool
 		if err == nil {
 			browserEvidence := browserDetector.FindB2CPatterns(browserResult, targetURL)
 			if len(browserEvidence) > 0 {
-				result.Detected = true
 				result.Evidence = append(result.Evidence, browserEvidence...)
 				result.Confidence = d.calculateConfidence(result.Evidence)
+				// Only mark as detected if confidence is not "none"
+				if result.Confidence != "none" {
+					result.Detected = true
+				}
 				if verbose {
-					fmt.Printf("[B2C DEBUG] ✓ Found B2C patterns using headless browser\n")
+					if result.Detected {
+						fmt.Printf("[B2C DEBUG] ✓ Found B2C patterns using headless browser\n")
+					} else {
+						fmt.Printf("[B2C DEBUG] Found patterns but insufficient evidence for detection\n")
+					}
 				}
 				return result, nil
 			}
@@ -285,8 +290,7 @@ func (d *B2CDetector) scanContent(htmlContent, sourceURL string) []string {
 		{`oauth2/v2\.0/token`, "OAuth2 v2.0 token endpoint found"},
 		{`\.well-known/openid-configuration`, "OpenID configuration endpoint found"},
 		
-		// MSAL library patterns
-		{`msal`, "MSAL reference found"},
+		// MSAL library patterns (only specific ones, not generic "msal")
 		{`@azure/msal`, "Azure MSAL package found"},
 		{`msal-browser`, "MSAL browser package found"},
 		{`msal-react`, "MSAL React package found"},
@@ -296,11 +300,9 @@ func (d *B2CDetector) scanContent(htmlContent, sourceURL string) []string {
 		{`PublicClientApplication`, "MSAL PublicClientApplication found"},
 		{`UserAgentApplication`, "MSAL UserAgentApplication found"},
 		
-		// Configuration patterns
+		// Configuration patterns (only when combined with B2C indicators)
 		{`authority.*b2clogin`, "Authority with b2clogin found"},
 		{`authority.*onmicrosoft`, "Authority with onmicrosoft found"},
-		{`tenantName`, "Azure AD tenant name config found"},
-		{`policyName`, "B2C policy name config found"},
 		{`signUpSignInPolicyId`, "SignUpSignIn policy ID found"},
 		{`resetPasswordPolicyId`, "Reset password policy ID found"},
 		{`editProfilePolicyId`, "Edit profile policy ID found"},
@@ -553,10 +555,7 @@ func (d *B2CDetector) scanJavaScriptContent(jsContent, sourceURL string) []strin
 		{`oauth2/v2\.0/token`, "OAuth2 v2.0 token in JavaScript"},
 		{`\.well-known/openid-configuration`, "OpenID configuration in JavaScript"},
 		
-		// MSAL patterns (more liberal)
-		{`msal`, "MSAL reference in JavaScript"},
-		{`MSAL`, "MSAL (uppercase) in JavaScript"},
-		{`Msal`, "Msal in JavaScript"},
+		// MSAL patterns (only specific ones, not generic "msal")
 		{`@azure/msal`, "Azure MSAL package in JavaScript"},
 		{`msal-browser`, "MSAL browser package in JavaScript"},
 		{`msal-react`, "MSAL React package in JavaScript"},
@@ -569,16 +568,10 @@ func (d *B2CDetector) scanJavaScriptContent(jsContent, sourceURL string) []strin
 		{`loginPopup`, "MSAL loginPopup in JavaScript"},
 		{`loginRedirect`, "MSAL loginRedirect in JavaScript"},
 		
-		// Configuration patterns
-		{`authority`, "Authority configuration in JavaScript"},
-		{`clientId`, "Client ID in JavaScript"},
-		{`tenantName`, "Tenant name in JavaScript"},
-		{`policyName`, "Policy name in JavaScript"},
+		// Configuration patterns (only when combined with B2C indicators)
 		{`signUpSignInPolicyId`, "SignUpSignIn policy ID in JavaScript"},
 		{`resetPasswordPolicyId`, "Reset password policy ID in JavaScript"},
 		{`editProfilePolicyId`, "Edit profile policy ID in JavaScript"},
-		{`authorityDomain`, "Authority domain in JavaScript"},
-		{`knownAuthorities`, "Known authorities in JavaScript"},
 		
 		// B2C identifiers
 		{`USE_AZURE_AD_B2C`, "USE_AZURE_AD_B2C flag in JavaScript"},
@@ -596,10 +589,7 @@ func (d *B2CDetector) scanJavaScriptContent(jsContent, sourceURL string) []strin
 		{`adb2c`, "adb2c (lowercase) in JavaScript"},
 		{`aadb2c`, "aadb2c (lowercase) in JavaScript"},
 		
-		// Auth flow patterns
-		{`b2c.*auth`, "B2C authentication reference in JavaScript"},
-		{`auth.*b2c`, "Authentication with B2C in JavaScript"},
-		{`azure.*ad.*b2c`, "Azure AD B2C reference in JavaScript"},
+		// Auth flow patterns (removed - too generic, can match high entropy strings)
 	}
 	
 	for _, p := range patterns {
@@ -688,20 +678,49 @@ func (d *B2CDetector) calculateConfidence(evidence []string) string {
 		return "none"
 	}
 
+	// Classify evidence into strong vs weak
 	strongIndicators := 0
+	weakIndicators := 0
+	
 	for _, e := range evidence {
-		if strings.Contains(strings.ToLower(e), "strong") ||
-			strings.Contains(strings.ToLower(e), "redirect") ||
-			strings.Contains(strings.ToLower(e), "b2clogin.com") {
+		eLower := strings.ToLower(e)
+		// Strong indicators: domains, redirects, policy names, specific MSAL configs
+		if strings.Contains(eLower, "strong") ||
+			strings.Contains(eLower, "redirect") ||
+			strings.Contains(eLower, "b2clogin.com") ||
+			strings.Contains(eLower, "b2c_1") ||
+			strings.Contains(eLower, "/tfp/") ||
+			strings.Contains(eLower, "onmicrosoft.com") ||
+			strings.Contains(eLower, "oauth2/v2.0/") ||
+			strings.Contains(eLower, "use_azure_ad_b2c") ||
+			strings.Contains(eLower, "azureadb2c") ||
+			strings.Contains(eLower, "msal config authority") {
 			strongIndicators++
+		} else {
+			// Weak indicators: generic patterns that could be false positives
+			weakIndicators++
 		}
 	}
 
+	// Require multiple strong indicators or strong + weak combination
+	// This reduces false positives from high entropy strings
 	if strongIndicators >= 2 {
 		return "high"
-	} else if strongIndicators >= 1 || len(evidence) >= 2 {
+	} else if strongIndicators >= 1 && (weakIndicators >= 1 || len(evidence) >= 2) {
 		return "medium"
+	} else if strongIndicators >= 1 {
+		// Single strong indicator - only if it's a redirect or domain
+		for _, e := range evidence {
+			eLower := strings.ToLower(e)
+			if strings.Contains(eLower, "redirect") || strings.Contains(eLower, "b2clogin.com") {
+				return "medium"
+			}
+		}
+		return "low"
+	} else if len(evidence) >= 3 {
+		// Multiple weak indicators might still be valid
+		return "low"
 	}
-	return "low"
+	return "none"
 }
 

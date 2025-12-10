@@ -56,23 +56,23 @@ func (f *FileSource) GetURLs() ([]string, error) {
 }
 
 type HackerOneSource struct {
-	apiKey   string
-	username string
-	verbose  bool
-	debug    bool
+	apiKey     string
+	username   string
+	verbose    bool
+	maxPrograms int
 }
 
-func NewHackerOneSource(apiKey, username string, verbose bool, debug bool) *HackerOneSource {
+func NewHackerOneSource(apiKey, username string, verbose bool, maxPrograms int) *HackerOneSource {
 	return &HackerOneSource{
-		apiKey:   apiKey,
-		username: username,
-		verbose:  verbose,
-		debug:    debug,
+		apiKey:      apiKey,
+		username:    username,
+		verbose:     verbose,
+		maxPrograms: maxPrograms,
 	}
 }
 
 func (h *HackerOneSource) GetURLs() ([]string, error) {
 	client := hackerone.NewClient(h.apiKey, h.username, h.verbose)
-	return client.GetAllScopeTargets(h.debug)
+	return client.GetAllScopeTargets(h.maxPrograms)
 }
 

@@ -112,7 +112,9 @@ The URL will be automatically prefixed with `https://` if no protocol is specifi
 - `-file <path>`: Read URLs from a file instead of HackerOne API
 - `-webhook <url>`: Send GET request to webhook URL when OAuth provider is detected
 - `--stop-on-finding`: Stop scanning after the first OAuth provider is detected
-- `--debug`: Enable debug mode (limits to 10 programs for testing)
+- `--stop-on-confidence <level>`: Minimum confidence level to stop on when using `--stop-on-finding` (low, medium, high). Default: medium
+- `--max-programs <number>`: Maximum number of programs to process from HackerOne (0 = all). Default: 0
+- `--debug`: Enable debug mode (limits to 10 programs for testing, same as `--max-programs 10`)
 - `--use-browser`: Use headless browser for SPA detection (slower but more thorough)
 - `--browser-timeout <seconds>`: Browser timeout in seconds (default: 15)
 
@@ -150,6 +152,35 @@ This mode:
 - Captures network requests
 - Detects dynamically loaded OAuth configurations
 - More thorough but slower (~15 seconds per page)
+
+### Limiting Programs Processed
+
+Limit the number of HackerOne programs to process:
+
+```bash
+docker run --rm \
+  -e HACKERONE_API_KEY="your-api-token" \
+  -e HACKERONE_USERNAME="your-username" \
+  oauth-sniper --max-programs 150
+```
+
+This will process only the first 150 programs and then start scanning. Useful for testing or focused scans.
+
+### Stop on Finding with Confidence Level
+
+Stop scanning when a finding is detected, but only if it meets a minimum confidence level:
+
+```bash
+docker run --rm \
+  -e HACKERONE_API_KEY="your-api-token" \
+  -e HACKERONE_USERNAME="your-username" \
+  oauth-sniper --stop-on-finding --stop-on-confidence high
+```
+
+Confidence levels:
+- `low`: Stop on any detection (low, medium, or high confidence)
+- `medium`: Stop only on medium or high confidence (default)
+- `high`: Stop only on high confidence detections
 
 ### With Webhook Notifications
 
