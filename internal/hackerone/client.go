@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -41,6 +42,15 @@ type ProgramsResponse struct {
 
 type ScopesResponse struct {
 	Data []Scope `json:"data"`
+}
+
+type ProgramWithScopes struct {
+	Program Program `json:"program"`
+	Scopes  []Scope `json:"scopes"`
+}
+
+type HackerOneData struct {
+	Programs []ProgramWithScopes `json:"programs"`
 }
 
 func NewClient(apiKey, username string, verbose bool) *Client {
@@ -294,6 +304,96 @@ func (c *Client) GetProgramScopes(handle string) ([]Scope, error) {
 	return filteredScopes, nil
 }
 
+func (c *Client) GetAllProgramScopes(handle string) ([]Scope, error) {
+	var scopesResponse struct {
+		Data []Scope `json:"data"`
+	}
+
+	allScopes := []Scope{}
+	page := 1
+	pageSize := 100
+
+	for {
+		url := fmt.Sprintf("%s/hackers/programs/%s/structured_scopes", c.baseURL, handle)
+		req, err := http.NewRequest("GET", url, nil)
+		if err != nil {
+			return nil, err
+		}
+
+		req.SetBasicAuth(c.username, c.token)
+		req.Header.Set("Accept", "application/json")
+
+		q := req.URL.Query()
+		q.Set("page[number]", fmt.Sprintf("%d", page))
+		q.Set("page[size]", fmt.Sprintf("%d", pageSize))
+		req.URL.RawQuery = q.Encode()
+
+		if c.verbose && page == 1 {
+			fmt.Printf("[HackerOne] Fetching all scopes for program: %s\n", handle)
+		}
+
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			if c.verbose {
+				fmt.Printf("[HackerOne] Error fetching scopes for %s: %v\n", handle, err)
+			}
+			if page == 1 {
+				return nil, err
+			}
+			break
+		}
+
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			bodyText := string(bodyBytes)
+			if len(bodyText) > 500 {
+				bodyText = bodyText[:500]
+			}
+			if c.verbose {
+				fmt.Printf("[HackerOne] Error fetching scopes for %s: %d - %s\n", handle, resp.StatusCode, bodyText)
+			}
+			if page == 1 {
+				return nil, fmt.Errorf("API error: %d - %s", resp.StatusCode, bodyText)
+			}
+			break
+		}
+
+		if err := json.Unmarshal(bodyBytes, &scopesResponse); err != nil {
+			if c.verbose {
+				fmt.Printf("[HackerOne] Error parsing scopes for %s: %v\n", handle, err)
+				fmt.Printf("[HackerOne] Response body (first 500 chars): %s\n", string(bodyBytes[:min(500, len(bodyBytes))]))
+			}
+			if page == 1 {
+				return nil, err
+			}
+			break
+		}
+
+		if len(scopesResponse.Data) == 0 {
+			break
+		}
+
+		allScopes = append(allScopes, scopesResponse.Data...)
+
+		if len(scopesResponse.Data) < pageSize {
+			break
+		}
+
+		page++
+		time.Sleep(1 * time.Second)
+	}
+
+	if c.verbose {
+		fmt.Printf("[HackerOne] Found %d total scopes (all) for %s\n", len(allScopes), handle)
+	}
+
+	time.Sleep(1 * time.Second)
+
+	return allScopes, nil
+}
+
 func min(a, b int) int {
 	if a < b {
 		return a
@@ -320,6 +420,7 @@ func (c *Client) GetAllScopeTargets(maxPrograms int) ([]string, error) {
 
 	urls := []string{}
 	seen := make(map[string]bool)
+	programsWithScopes := []ProgramWithScopes{}
 
 	for i, program := range programs {
 		if c.verbose {
@@ -333,15 +434,31 @@ func (c *Client) GetAllScopeTargets(maxPrograms int) ([]string, error) {
 			continue
 		}
 
-		scopes, err := c.GetProgramScopes(program.Attributes.Handle)
+		allScopes, err := c.GetAllProgramScopes(program.Attributes.Handle)
 		if err != nil {
 			if c.verbose {
 				fmt.Printf("[HackerOne] Warning: Failed to get scopes for %s: %v\n", program.Attributes.Handle, err)
 			}
+			programsWithScopes = append(programsWithScopes, ProgramWithScopes{
+				Program: program,
+				Scopes:  []Scope{},
+			})
 			continue
 		}
 
-		for _, scope := range scopes {
+		programsWithScopes = append(programsWithScopes, ProgramWithScopes{
+			Program: program,
+			Scopes:  allScopes,
+		})
+
+		filteredScopes := []Scope{}
+		for _, scope := range allScopes {
+			if scope.Attributes.EligibleForSubmission {
+				filteredScopes = append(filteredScopes, scope)
+			}
+		}
+
+		for _, scope := range filteredScopes {
 			assetType := scope.Attributes.AssetType
 			assetIdentifier := strings.TrimSpace(scope.Attributes.AssetIdentifier)
 
@@ -373,6 +490,28 @@ func (c *Client) GetAllScopeTargets(maxPrograms int) ([]string, error) {
 						}
 					}
 				}
+			}
+		}
+	}
+
+	data := HackerOneData{
+		Programs: programsWithScopes,
+	}
+
+	jsonData, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		if c.verbose {
+			fmt.Printf("[HackerOne] Warning: Failed to marshal data to JSON: %v\n", err)
+		}
+	} else {
+		err = os.WriteFile("h1-data.json", jsonData, 0644)
+		if err != nil {
+			if c.verbose {
+				fmt.Printf("[HackerOne] Warning: Failed to write h1-data.json: %v\n", err)
+			}
+		} else {
+			if c.verbose {
+				fmt.Printf("[HackerOne] Saved data to h1-data.json (%d programs)\n", len(programsWithScopes))
 			}
 		}
 	}
